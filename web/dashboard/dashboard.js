@@ -335,7 +335,7 @@ async function boot() {
   await loadAnalytics();
   await loadHistory();
 
-  // Poll analytics + user list so the dashboard feels live during the demo.
+  // Poll analytics + user list so the dashboard stays current.
   setInterval(async () => {
     await loadUsers();
     renderUsersTable();

@@ -97,11 +97,13 @@ func (s *Server) handleEvaluateFlag(w http.ResponseWriter, r *http.Request) {
 	eval := flags.Evaluate(f, userID)
 
 	// Record the evaluation for the dashboard's analytics. This is best-effort:
-	// a logging hiccup should never break the user's request.
-	if err := s.flags.LogEvaluation(eval); err != nil {
-		// Log-and-continue; the user still gets their variant.
-		writeJSON(w, http.StatusOK, eval)
-		return
+	// a logging hiccup should never break the user's request. On the public
+	// server it is an in-memory enqueue (written to SQLite in batches); the
+	// synchronous insert is only the fallback when no batcher is attached.
+	if s.evals != nil {
+		s.evals.Log(eval)
+	} else {
+		_ = s.flags.LogEvaluation(eval)
 	}
 	writeJSON(w, http.StatusOK, eval)
 }

@@ -50,7 +50,7 @@ func (s *Store) Get(key string) (Flag, error) {
 
 // Update applies a new configuration to a flag and records the change in the
 // audit log. The percentage is clamped to 0..100. actor is a label for who made
-// the change (there's no auth in this demo, so the dashboard just sends "admin").
+// the change (there's no auth, so the dashboard just sends "admin").
 //
 // allowDecrease is the operator's explicit acknowledgement that they intend to
 // lower the rollout percentage of a live flag. Without it, a ramp-down is

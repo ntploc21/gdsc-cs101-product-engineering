@@ -3,9 +3,12 @@ package api_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sort"
+	"sync"
 	"testing"
 
 	"usercounter/internal/api"
@@ -30,7 +33,15 @@ import (
 type testEnv struct {
 	counter *httptest.Server // public: counter ops + read-only flag evaluate
 	flags   *httptest.Server // admin: all flag config / experiment / audit
+
+	counterSrv *api.Server // the public server itself, so tests can Flush() its evaluation log
 }
+
+// flush forces the public server to write its buffered flag evaluations to the
+// database. Evaluation logging is batched (written every ~200ms, not per
+// request), so analytics are eventually consistent -- a test that reads analytics
+// right after evaluating must flush first.
+func (e *testEnv) flush() { e.counterSrv.Flush() }
 
 // newTestEnv spins up both servers against a brand-new SQLite database.
 // t.TempDir() is cleaned up automatically, so every test starts empty.
@@ -50,12 +61,15 @@ func newTestEnv(t *testing.T) *testEnv {
 	}
 	t.Cleanup(func() { database.Close() })
 
+	counterSrv := api.NewCounterServer(database, "") // "" = no static files
 	env := &testEnv{
-		counter: httptest.NewServer(api.NewCounterServer(database, "")), // "" = no static files
-		flags:   httptest.NewServer(api.NewFlagsServer(database, "")),
+		counter:    httptest.NewServer(counterSrv),
+		flags:      httptest.NewServer(api.NewFlagsServer(database, "")),
+		counterSrv: counterSrv,
 	}
 	t.Cleanup(env.counter.Close)
 	t.Cleanup(env.flags.Close)
+	t.Cleanup(counterSrv.Close) // flushes + stops the evaluation batcher (runs before database.Close)
 	return env
 }
 
@@ -159,6 +173,55 @@ func TestIncrementMissingCounterReturns404(t *testing.T) {
 	}
 }
 
+// Concurrent increments of ONE counter must each get a unique value 1..N.
+// With a read-after-write (UPDATE, then a separate SELECT) two requests can
+// interleave and both read the same value; a single atomic
+// "UPDATE ... RETURNING" statement can't.
+func TestConcurrentIncrementsReturnUniqueValues(t *testing.T) {
+	env := newTestEnv(t)
+	base := env.counter.URL
+
+	res, err := http.Post(base+"/api/counters", "application/json", bytes.NewBufferString(`{"id":"race"}`))
+	if err != nil || res.StatusCode != http.StatusCreated {
+		t.Fatalf("create: %v / %v", err, res)
+	}
+	res.Body.Close()
+
+	const n = 60
+	var (
+		wg     sync.WaitGroup
+		mu     sync.Mutex
+		values []int
+	)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r, err := http.Post(base+"/api/counters/race/increment", "", nil)
+			if err != nil {
+				t.Errorf("increment: %v", err)
+				return
+			}
+			var c counterResponse
+			decode(t, r, &c)
+			mu.Lock()
+			values = append(values, int(c.Value))
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+
+	sort.Ints(values)
+	for i, v := range values {
+		if v != i+1 {
+			t.Fatalf("increments must return exactly 1..%d once each; got %v", n, values)
+		}
+	}
+	if len(values) != n {
+		t.Fatalf("want %d responses, got %d (%s)", n, len(values), fmt.Sprint(values))
+	}
+}
+
 // The feature-flag evaluation must return "new" for someone below the rollout
 // and "old" once we disable the flag. This spans BOTH servers: an admin changes
 // the config on the flags server, and a user's evaluation on the public counter
@@ -192,6 +255,7 @@ func TestFlagAnalyticsCountsUsers(t *testing.T) {
 	for _, u := range []string{"alice", "bob", "carol", "alice"} { // alice twice
 		evaluate(t, env.counter.URL, key, u)
 	}
+	env.flush() // evaluation logging is batched; make the writes visible
 
 	res, err := http.Get(env.flags.URL + "/api/flags/" + key + "/analytics")
 	if err != nil {

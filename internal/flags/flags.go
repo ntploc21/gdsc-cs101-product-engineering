@@ -2,8 +2,7 @@ package flags
 
 import "time"
 
-// DefaultFlagKey is the flag that drives the whole demo (button color rollout
-// and the A/B experiment). It lives here so every package agrees on one name.
+// DefaultFlagKey is the app's feature flag (the button color rollout). It lives here so every package agrees on one name.
 const DefaultFlagKey = "new-button-color"
 
 // Variant names the experience a user is served for a flag.

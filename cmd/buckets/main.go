@@ -1,9 +1,9 @@
 // Command buckets prints the feature-flag bucket for each user id you pass on
-// the command line (defaulting to the demo users). Use it to script your live
-// demo: pick users whose buckets sit just above/below the rollout percentage so
-// you know exactly who will flip when you ramp up.
+// the command line (defaulting to the sample users). Use it to pick test users whose
+// buckets sit just above/below the rollout percentage, so you know exactly who
+// will flip when the rollout changes.
 //
-//	go run ./cmd/buckets              # the seeded demo users
+//	go run ./cmd/buckets              # the sample users
 //	go run ./cmd/buckets alice zoe 42 # any ids you like
 package main
 

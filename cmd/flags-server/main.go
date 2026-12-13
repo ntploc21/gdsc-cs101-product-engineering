@@ -41,7 +41,7 @@ func main() {
 		log.Fatalf("seed: %v", err)
 	}
 
-	printDemoUsers(database)
+	printSampleUsers(database)
 
 	srv := api.NewFlagsServer(database, *webDir)
 	log.Printf("Feature-flag dashboard (admin only) running:")
@@ -54,10 +54,10 @@ func main() {
 	}
 }
 
-// printDemoUsers logs each seeded user's fixed bucket and current variant.
-// Handy for the presenter: you can see exactly who is on "new" vs "old" and
-// predict who will flip as you ramp the rollout percentage up.
-func printDemoUsers(database *sql.DB) {
+// printSampleUsers logs each seeded user's fixed bucket and current variant.
+// Handy when testing: you can see who is on "new" vs "old" and predict who
+// will flip as the rollout percentage changes.
+func printSampleUsers(database *sql.DB) {
 	store := flags.NewStore(database)
 	f, err := store.Get(appdb.DefaultFlagKey)
 	if err != nil {

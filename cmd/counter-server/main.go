@@ -5,11 +5,16 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"flag"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
+	"time"
 
 	"usercounter/internal/api"
 	appdb "usercounter/internal/db"
@@ -45,7 +50,32 @@ func main() {
 	log.Printf("  API base     ->  http://localhost%s/api", *addr)
 	log.Printf("  Database     ->  %s", *dbPath)
 	log.Printf("  Feature-flag dashboard is a SEPARATE, admin-only server — run `make run-flags`.")
-	if err := http.ListenAndServe(*addr, srv); err != nil {
-		log.Fatal(err)
+
+	// Graceful shutdown: on SIGINT/SIGTERM (Ctrl-C, `systemctl restart`, a deploy)
+	// stop accepting requests, let in-flight ones finish, then flush the buffered
+	// flag-evaluation log to SQLite -- otherwise the last ~200ms of analytics
+	// would be lost on every restart.
+	httpSrv := &http.Server{Addr: *addr, Handler: srv}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	errCh := make(chan error, 1)
+	go func() { errCh <- httpSrv.ListenAndServe() }()
+
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, http.ErrServerClosed) {
+			srv.Close()
+			database.Close()
+			log.Fatal(err)
+		}
+	case <-ctx.Done():
+		log.Printf("shutting down...")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := httpSrv.Shutdown(shutdownCtx); err != nil {
+			log.Printf("shutdown: %v", err)
+		}
 	}
+	srv.Close() // flush buffered evaluations before the DB closes
 }

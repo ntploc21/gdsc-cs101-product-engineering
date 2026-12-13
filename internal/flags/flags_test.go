@@ -144,8 +144,8 @@ func TestEvaluate_DistributionRoughlyMatchesPercentage(t *testing.T) {
 	}
 }
 
-// 7) Table-driven test: a compact way to cover many cases at once. This is a
-//    very common Go testing style worth showing students.
+// 7) Table-driven test: a compact way to cover many cases at once and a common Go
+//    testing style.
 func TestEvaluate_TableDriven(t *testing.T) {
 	// "alice" happens to land in a low bucket; we look it up so the test stays
 	// correct even if the hash changes.

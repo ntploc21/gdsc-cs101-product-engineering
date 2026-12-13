@@ -114,15 +114,28 @@ func (s *Store) Get(id string) (Counter, error) {
 }
 
 // Increment adds 1 to a counter and returns the new value.
+//
+// It is ONE atomic statement (UPDATE ... RETURNING): the value we hand back is
+// exactly the one this call produced. The old "UPDATE, then SELECT" pair was two
+// round trips, and between them another request could increment too -- so two
+// callers could be told the same number.
 func (s *Store) Increment(id string) (Counter, error) {
-	res, err := s.db.Exec(`UPDATE counters SET value = value + 1 WHERE id = ?`, id)
+	var (
+		c       Counter
+		created string
+	)
+	err := s.db.QueryRow(
+		`UPDATE counters SET value = value + 1 WHERE id = ?
+		 RETURNING id, value, created_at`, id,
+	).Scan(&c.ID, &c.Value, &created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Counter{}, ErrNotFound
+	}
 	if err != nil {
 		return Counter{}, err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return Counter{}, ErrNotFound
-	}
-	return s.Get(id)
+	c.CreatedAt, _ = time.Parse(time.RFC3339, created)
+	return c, nil
 }
 
 // Delete removes a counter, or returns ErrNotFound.

@@ -25,7 +25,7 @@ The load test hits the **public counter server** (:8080). In one terminal, from
 the project root:
 
 ```bash
-make run-counter        # or: go run ./cmd/counter-server
+make run-counter
 ```
 
 ## 3. Run the load test
@@ -42,9 +42,23 @@ Override the target if the server runs elsewhere:
 k6 run -e BASE_URL=http://localhost:8080 loadtest/counter_load.js
 ```
 
+### A second script: the real user flow (`evaluate_load.js`)
+
+`counter_load.js` never calls `GET /api/flags/{key}/evaluate`, the endpoint that
+records an analytics row on every call. `evaluate_load.js` follows a real user —
+create → **evaluate** → click ×5 → delete — with the same ramp profile, so it
+exercises the evaluation log as well:
+
+```bash
+k6 run -e BASE_URL=http://localhost:8080 loadtest/evaluate_load.js
+```
+
+Its `user_flow_ms` metric is reported but not gated: it is 9 sequential requests,
+so it is dominated by client↔server round-trip time and depends on where k6 runs.
+
 ## What to look at in the output
 
-k6 prints a summary. The lines that matter for the talk:
+k6 prints a summary. The lines that matter:
 
 | Metric | Meaning | Our threshold |
 |---|---|---|
@@ -57,12 +71,11 @@ k6 prints a summary. The lines that matter for the talk:
 If a **threshold fails, k6 exits non-zero** — that is how you turn a load test
 into a CI gate: *"don't ship a build that gets slow under load."*
 
-## Talking point: finding the bottleneck
+## Finding the bottleneck
 
-The server intentionally uses a **single SQLite connection**
-(`db.SetMaxOpenConns(1)` in `internal/db/db.go`). Push the VUs high enough
-(edit the `stages` in `counter_load.js`, e.g. `target: 200`) and you'll watch
-`p(95)` latency climb as requests queue behind that one connection. That is the
-load test *doing its job*: revealing a limit you can't see with unit or
-integration tests. Raising the connection pool is the fix — a great "measure,
-then tune" story.
+Push the virtual users high enough (edit the `stages` in `counter_load.js`, e.g.
+`target: 200`) and watch `p(95)` latency climb once the server saturates. This is
+the kind of limit a load test exists to reveal; unit and integration tests won't
+show it. Change one thing at a time and re-run the same script to confirm the
+effect.
+

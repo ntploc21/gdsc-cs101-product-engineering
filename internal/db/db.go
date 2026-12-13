@@ -1,4 +1,4 @@
-// Package db owns the SQLite connection, the schema, and the demo seed data.
+// Package db owns the SQLite connection, the schema, and the seed data.
 package db
 
 import (
@@ -15,15 +15,15 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// DefaultFlagKey is the flag driving the whole feature-flag demo. The canonical
+// DefaultFlagKey is the feature flag used by the app (the button color rollout). The canonical
 // definition lives in the flags package; re-exported here for convenience.
 var DefaultFlagKey = flags.DefaultFlagKey
 
-// DemoUsers are pre-seeded counters so the presenter has known users to click
-// through. Each user id also doubles as its feature-flag bucketing key.
+// DemoUsers are optional sample counters (see SEED_DEMO_USERS) with known users
+// to test against. Each user id also doubles as its feature-flag bucketing key.
 //
 // These names were hand-picked so their fixed buckets spread evenly across
-// 0..99, which makes the live rollout demo predictable:
+// 0..99, which makes rollout behaviour predictable in manual tests:
 //
 //	bucket:  steve 7 | amy 13 | quinn 25 | chris 35 | wendy 45 |
 //	         ivan 56 | sam 63 | bob 75 | uma 85 | carol 97
@@ -40,14 +40,20 @@ var DemoUsers = []string{
 func Open(path string) (*sql.DB, error) {
 	// busy_timeout: wait instead of erroring if the file is briefly locked.
 	// journal_mode=WAL: better read/write concurrency.
-	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)", path)
+	// synchronous=NORMAL: in WAL mode, don't fsync on every commit (only when the
+	// WAL is checkpointed). The database can't be corrupted by this; the trade-off
+	// is that an OS crash or power loss may lose the last few committed
+	// transactions. A process crash loses nothing. For a counter + analytics log
+	// that is the right trade -- and it removes the per-write disk sync that
+	// dominated latency under load.
+	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)", path)
 	database, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
 	// SQLite is happiest with a single writer. Serializing access through one
-	// connection keeps the demo simple and lock-free. (Under load testing this
-	// single connection becomes the bottleneck -- a great thing to point out!)
+	// connection keeps access simple and lock-free. (Under heavy load this single
+	// connection can become the bottleneck; see loadtest/README.md.)
 	database.SetMaxOpenConns(1)
 	if err := database.Ping(); err != nil {
 		return nil, err
@@ -93,6 +99,16 @@ CREATE TABLE IF NOT EXISTS flag_evaluations (
   evaluated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_eval_flag ON flag_evaluations(flag_key);
+
+-- The dashboard polls "all counters, oldest first" every 2s: serve it from an
+-- index instead of a full scan + sort.
+CREATE INDEX IF NOT EXISTS idx_counters_created ON counters(created_at);
+
+-- Analytics asks for the DISTINCT users of a flag: a covering (flag_key, user_id)
+-- index answers that without touching the table. (idx_eval_flag stays: it serves
+-- "newest 20 for this flag", because an index on flag_key alone is implicitly
+-- ordered by rowid.)
+CREATE INDEX IF NOT EXISTS idx_eval_flag_user ON flag_evaluations(flag_key, user_id);
 `)
 	if err != nil {
 		return err
@@ -108,12 +124,12 @@ CREATE INDEX IF NOT EXISTS idx_eval_flag ON flag_evaluations(flag_key);
 	return nil
 }
 
-// Seed inserts the demo flag and demo users if they aren't there yet. It is
+// Seed inserts the feature flag and (optionally) the sample users if they aren't there yet. It is
 // safe to call on every startup (INSERT OR IGNORE never overwrites live edits).
 func Seed(database *sql.DB) error {
 	now := time.Now().UTC().Format(time.RFC3339)
 
-	// The demo flag starts ON at a 30% rollout, matching the presentation.
+	// The flag starts ON at a 30% rollout.
 	if _, err := database.Exec(
 		`INSERT OR IGNORE INTO feature_flags
 		   (key, description, enabled, rollout_percentage, updated_at)
@@ -123,8 +139,8 @@ func Seed(database *sql.DB) error {
 		return err
 	}
 
-	// Demo users are NOT seeded by default. Set SEED_DEMO_USERS=true to boot with
-	// the 10 demo counters pre-populated (e.g. for the live talk). The flag seed
+	// Sample users are NOT seeded by default. Set SEED_DEMO_USERS=true to boot with
+	// the 10 sample counters pre-populated (e.g. for manual flag testing). The flag seed
 	// above is unaffected.
 	if !seedDemoUsers() {
 		return nil
@@ -141,7 +157,7 @@ func Seed(database *sql.DB) error {
 	return nil
 }
 
-// seedDemoUsers reports whether the demo users should be seeded. It's false
+// seedDemoUsers reports whether the sample users should be seeded. It's false
 // unless SEED_DEMO_USERS is explicitly set to a truthy value ("true", "1", ...).
 func seedDemoUsers() bool {
 	v := os.Getenv("SEED_DEMO_USERS")

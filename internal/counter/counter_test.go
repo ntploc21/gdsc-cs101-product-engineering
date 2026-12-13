@@ -16,14 +16,14 @@ import (
 //
 // Why this function and not Create/Increment/Delete? Those are almost pure
 // database I/O, which we cover with INTEGRATION tests. Validating a user's id is
-// pure logic, and pure logic is exactly what unit tests are best at. The lesson:
-// match the test type to the code.
+// pure logic, and pure logic is exactly what unit tests are best at. Match the test type to the
+// code.
 //
 // Run just these:   go test ./internal/counter/ -v
 // ---------------------------------------------------------------------------
 
 // 1) Table-driven test: the clearest way to cover many cases in one place, and a
-//    very common Go style worth showing students. Each row is one
+//    common Go style. Each row is one
 //    (input, expectation) pair; a single loop runs them all as sub-tests. Note
 //    how we test the EDGES (empty, too long, bad characters), not just the happy
 //    path -- that's where bugs hide.

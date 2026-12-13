@@ -32,6 +32,10 @@ type Server struct {
 	counters *counter.Store
 	flags    *flags.Store
 	handler  http.Handler
+
+	// evals batches flag-evaluation logging (public counter server only; nil on
+	// the flags server, which never evaluates). See flags.EvalBatcher.
+	evals *flags.EvalBatcher
 }
 
 // NewCounterServer builds the PUBLIC counter app and its API. webDir is the
@@ -45,6 +49,9 @@ func NewCounterServer(db *sql.DB, webDir string) *Server {
 		counters: counter.NewStore(db),
 		flags:    flags.NewStore(db),
 	}
+	// Evaluations are logged in batches (one commit per ~200ms instead of one per
+	// request). Call Close on shutdown so the last batch is flushed.
+	s.evals = flags.NewEvalBatcher(s.flags, flags.BatcherOptions{})
 
 	mux := http.NewServeMux()
 
@@ -114,6 +121,24 @@ func NewFlagsServer(db *sql.DB, webDir string) *Server {
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.handler.ServeHTTP(w, r)
+}
+
+// Flush writes any buffered flag evaluations to the database now. Analytics are
+// otherwise eventually consistent (rows land within ~200ms). A no-op on the
+// flags server.
+func (s *Server) Flush() {
+	if s.evals != nil {
+		s.evals.Flush()
+	}
+}
+
+// Close flushes buffered evaluations and stops the background writer. Call it
+// after the HTTP server has stopped accepting requests and before closing the
+// database. Safe to call more than once; a no-op on the flags server.
+func (s *Server) Close() {
+	if s.evals != nil {
+		s.evals.Close()
+	}
 }
 
 // withCORS allows a frontend to be hosted separately from the API (e.g. a
